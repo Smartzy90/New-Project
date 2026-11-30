@@ -1,0 +1,41 @@
+(() => {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const KEY = 'sonora-tutor-chats-v1';
+  const dbName = 'sonora-notes';
+  let chats = loadChats(), activeId = chats[0]?.id || makeId(), controller = null;
+  if (!chats.length) chats = [{ id: activeId, title: 'New conversation', subject: '', updatedAt: Date.now(), messages: [] }];
+  const esc = (s = '') => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  function makeId(){return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}
+  function loadChats(){try{return JSON.parse(localStorage.getItem(KEY)||'[]')}catch(_){return []}}
+  function persist(){localStorage.setItem(KEY,JSON.stringify(chats))}
+  function active(){return chats.find(c=>c.id===activeId)}
+  function renderHistory(){const q=$('#historySearch').value.toLowerCase();$('#history').innerHTML=chats.filter(c=>c.title.toLowerCase().includes(q)||c.messages.some(m=>m.content.toLowerCase().includes(q))).sort((a,b)=>b.updatedAt-a.updatedAt).map(c=>`<button class="history-item ${c.id===activeId?'active':''}" data-id="${esc(c.id)}">${esc(c.title)}<small>${new Date(c.updatedAt).toLocaleDateString()}</small></button>`).join('')||'<small style="color:var(--muted)">No matching conversations.</small>';$('#history').querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>{activeId=b.dataset.id;render()})}
+  function render(){const c=active();if(!c)return;$('#messages').innerHTML=c.messages.length?c.messages.map((m,i)=>`<article class="message ${m.role==='user'?'user':'assistant'}">${esc(m.content)}${m.role==='assistant'?`${sourceHTML(m.sources)}<div class="message-meta"><button data-copy="${i}">Copy</button><button data-regen="${i}">Regenerate</button><button data-action="simpler">Explain simpler</button><button data-action="flashcards">Create flashcards</button><button data-action="quiz">Quiz me</button></div>`:''}</article>`).join(''):`<div class="tutor-welcome"><div class="tutor-orb">✦</div><h2>What would you like to learn?</h2><p>I'm your study partner. Ask for a clear explanation, work through a tricky idea, or enable web research for source-backed answers.</p><div class="suggestions">${['Teach me a topic from the beginning.','Explain something I don’t understand.','Research a topic using reliable websites.','Help me revise for an exam.','Turn my notes into revision material.','Compare two concepts.'].map(x=>`<button class="suggestion">${esc(x)}</button>`).join('')}</div></div>`;
+    $('#messages').querySelectorAll('.suggestion').forEach(b=>b.onclick=()=>{$('#question').value=b.textContent;$('#question').focus()});
+    $('#messages').querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>copyAnswer(Number(b.dataset.copy)));
+    $('#messages').querySelectorAll('[data-regen]').forEach(b=>b.onclick=()=>regenerate(Number(b.dataset.regen)));
+    $('#messages').querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>quickAction(b.dataset.action));
+    $('#messages').scrollTop=$('#messages').scrollHeight;renderHistory();}
+  function sourceHTML(sources){if(!sources?.length)return '';return `<section class="sources"><h3>Sources</h3>${sources.map(s=>`<div class="source-card"><a href="${esc(validURL(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title||s.url)}</a><p>${esc(s.description||s.domain||'Retrieved web source')}</p></div>`).join('')}</section>`}
+  function validURL(value){try{const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u.href:'#'}catch(_){return '#'}}
+  function addMessage(role,content,sources){active().messages.push({role,content,sources:sources||[],at:Date.now()});active().updatedAt=Date.now();if(role==='user'&&active().title==='New conversation')active().title=content.slice(0,42)+(content.length>42?'…':'');persist();render()}
+  function showTyping(text){$('#status').hidden=false;$('#status').textContent=text;$('#messages').insertAdjacentHTML('beforeend','<div id="typing" class="message assistant"><span class="typing"><i></i><i></i><i></i></span></div>');$('#messages').scrollTop=$('#messages').scrollHeight;$('#send').hidden=true;$('#stop').hidden=false}
+  function endTyping(){ $('#typing')?.remove();$('#status').hidden=true;$('#send').hidden=false;$('#stop').hidden=true;controller=null }
+  async function submit(text){text=text.trim();if(!text||controller)return;$('#question').value='';const selected=$('#noteSelect').value;let noteContext=null;if(selected){const n=await getNote(selected);if(n)noteContext={title:n.title||'Untitled note',content:[n.transcript,n.summary,n.actions].filter(Boolean).join('\n\n').slice(0,14000)}}
+    addMessage('user',text);controller=new AbortController();showTyping($('#research').checked?'Searching the web and preparing a sourced explanation…':'Preparing your explanation…');
+    try{const response=await fetch('/api/tutor',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({question:text,mode:$('#mode').value,research:$('#research').checked,notes:noteContext,history:active().messages.slice(-13,-1).map(m=>({role:m.role,content:m.content}))})});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||`Tutor service unavailable (${response.status}).`);endTyping();addMessage('assistant',data.answer||'I could not produce an answer this time.',data.sources||[])}catch(e){endTyping();if(e.name==='AbortError')return;$('#messages').insertAdjacentHTML('beforeend',`<div class="tutor-error">${esc(e.message)}<br><small>Check that the secure tutor backend is deployed and configured. You can still use the notes and study tools in Sonora.</small></div>`);$('#messages').scrollTop=$('#messages').scrollHeight}}
+  async function getNote(noteId){return new Promise(resolve=>{if(!('indexedDB'in window))return resolve(null);const req=indexedDB.open(dbName);req.onerror=()=>resolve(null);req.onsuccess=()=>{const db=req.result;if(!db.objectStoreNames.contains('notes')){db.close();return resolve(null)}const get=db.transaction('notes','readonly').objectStore('notes').get(noteId);get.onsuccess=()=>{db.close();resolve(get.result||null)};get.onerror=()=>{db.close();resolve(null)}}})}
+  async function loadNotes(){try{const req=indexedDB.open(dbName);req.onerror=()=>{};req.onsuccess=()=>{const db=req.result;if(!db.objectStoreNames.contains('notes'))return;const get=db.transaction('notes','readonly').objectStore('notes').getAll();get.onsuccess=()=>{get.result.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0)).forEach(n=>$('#noteSelect').insertAdjacentHTML('beforeend',`<option value="${esc(n.id)}">${esc(n.title||'Untitled note')}</option>`))}}}catch(_){}}
+  function copyAnswer(index){const m=active().messages[index];if(m)navigator.clipboard?.writeText(m.content).then(()=>alert('Answer copied.')).catch(()=>{})}
+  function regenerate(index){const msgs=active().messages;let i=index-1;while(i>=0&&msgs[i].role!=='user')i--;if(i<0)return;const prompt=msgs[i].content;msgs.splice(i);persist();render();submit(prompt)}
+  function quickAction(action){const prompts={simpler:'Please explain your last answer in simpler words.',flashcards:'Turn your last answer into a useful set of question-and-answer flashcards.',quiz:'Quiz me on the ideas in your last answer, one question at a time.'};$('#question').value=prompts[action]||'';$('#question').focus()}
+  $('#composer').addEventListener('submit',e=>{e.preventDefault();submit($('#question').value)});
+  $('#question').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('#composer').requestSubmit()}});
+  $('#stop').onclick=()=>controller?.abort();
+  $('#newChat').onclick=()=>{const c={id:makeId(),title:'New conversation',subject:'',updatedAt:Date.now(),messages:[]};chats.unshift(c);activeId=c.id;persist();render()};
+  $('#clearChat').onclick=()=>{if(!confirm('Clear messages in this conversation?'))return;active().messages=[];active().updatedAt=Date.now();persist();render()};
+  $('#renameChat').onclick=()=>{const title=prompt('Conversation name',active().title);if(title?.trim()){active().title=title.trim().slice(0,80);persist();render()}};
+  $('#historySearch').oninput=renderHistory;
+  render();loadNotes();
+})();
