@@ -1,38 +1,203 @@
-const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const DB_NAME='sonora-notes',STORE='notes';let db,notes=[],currentView='home',currentFilter='all',searchTerm='',folderFilter='',mediaRecorder,stream,recognition,recChunks=[],recording=false,paused=false,startedAt=0,elapsedBeforePause=0,timerId,chartTimer,toastTimer,liveText='',editingId=null,recorderCancelled=false;
-const id=()=>crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2);
-function openDB(){return new Promise((resolve,reject)=>{const req=indexedDB.open(DB_NAME,1);req.onupgradeneeded=()=>req.result.createObjectStore(STORE,{keyPath:'id'});req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
-function dbAction(mode,fn){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,mode),store=tx.objectStore(STORE),req=fn(store);tx.oncomplete=()=>resolve(req?.result);tx.onerror=()=>reject(tx.error)})}
-const save=note=>dbAction('readwrite',s=>s.put(note));const remove=id=>dbAction('readwrite',s=>s.delete(id));
-async function loadNotes(){try{notes=await dbAction('readonly',s=>s.getAll());notes.sort((a,b)=>b.updatedAt-a.updatedAt)}catch(e){notify('Could not load notes from this browser.')}render()}
-function notify(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2800)}
-function escapeHTML(s=''){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function fmtDate(ts){return new Date(ts).toLocaleDateString(undefined,{month:'short',day:'numeric'})}function fmtDuration(sec=0){return `${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`}
-function greeting(){const h=new Date().getHours();$('#greeting').innerHTML=`Good ${h<12?'morning':h<18?'afternoon':'evening'}<span class="wave">✳</span>`;$('#todayLabel').textContent=new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'}).toUpperCase()}
-function drawChart(){const box=$('#activityChart');if(!box)return;const days=['M','T','W','T','F','S','S'],now=new Date(),monday=(now.getDay()+6)%7,counts=Array(7).fill(0);notes.forEach(n=>{const d=new Date(n.createdAt);if((now-d)<7*86400000){const idx=(d.getDay()+6)%7;counts[idx]++}});const max=Math.max(2,...counts);box.innerHTML=days.map((d,i)=>`<div class="chart-day"><div class="chart-bar ${i===monday?'today':''}" style="height:${Math.max(4,counts[i]/max*38)}px"></div>${d}</div>`).join('')}
-function render(){const shown=filterNotes();$('#noteCount').textContent=notes.length;$('#totalNotes').textContent=notes.length;const mins=Math.floor(notes.reduce((n,x)=>n+(x.duration||0),0)/60);$('#totalTime').innerHTML=`${mins} <em>min</em>`;drawChart();renderFolders();renderNoteGrid($('#recentNotes'),notes.filter(n=>matches(n)).slice(0,3));renderNoteGrid($('#libraryNotes'),shown);$('#emptyHome').hidden=notes.length>0||!!searchTerm;$('#emptyLibrary').hidden=shown.length>0;$('#recentNotes').hidden=notes.length===0||!!searchTerm;$('#libraryTitle').textContent=folderFilter|| (currentFilter==='favorites'?'Favourites':currentFilter==='recordings'?'Recordings':currentFilter==='written'?'Written notes':'All notes');$$('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===currentView||b.dataset.filter===currentFilter));}
-function filterNotes(){return notes.filter(n=>matches(n)).filter(n=>{if(folderFilter)return (n.folder||'')===folderFilter;if(currentFilter==='favorites')return n.favorite;if(currentFilter==='recordings')return n.type==='recording';if(currentFilter==='written')return n.type!=='recording';return true}).sort((a,b)=>{const s=$('#sortNotes')?.value||'newest';return s==='oldest'?a.updatedAt-b.updatedAt:s==='name'?a.title.localeCompare(b.title):s==='duration'?(b.duration||0)-(a.duration||0):b.updatedAt-a.updatedAt})}
-function matches(n){if(!searchTerm)return true;return [n.title,n.transcript,n.summary,(n.tags||[]).join(' '),n.actions||''].join(' ').toLowerCase().includes(searchTerm.toLowerCase())}
-function renderFolders(){const folders=[...new Set(notes.map(n=>n.folder).filter(Boolean))];$('#folderList').innerHTML=folders.map(f=>`<button class="folder-link" data-folder="${escapeHTML(f)}"><span>▰</span>${escapeHTML(f)}</button>`).join('')||'<div style="font-size:10px;color:#777991;padding:7px 12px">Your folders appear here</div>';$$('.folder-link').forEach(b=>b.onclick=()=>{folderFilter=b.dataset.folder;currentFilter='all';showView('notes');render()})}
-function renderNoteGrid(container,list){if(!container)return;container.innerHTML=list.map(n=>{const text=n.summary||n.transcript||'No note content yet. Click to add your thoughts.';return `<article class="note-card" data-open="${n.id}"><div class="note-card-top"><span class="note-type">${n.type==='recording'?'◉ Recording':'✎ Written note'}</span><button class="note-menu" data-menu="${n.id}" aria-label="Note actions">···</button></div><h3>${escapeHTML(n.title||'Untitled note')} ${n.favorite?'<span class="favorite-mark">★</span>':''}</h3><p>${escapeHTML(text)}</p><div class="note-meta"><span>${fmtDate(n.updatedAt)} ${n.duration?`· ${fmtDuration(n.duration)}`:''}</span><span>${(n.tags||[]).slice(0,2).map(t=>`<i class="note-tag">${escapeHTML(t)}</i>`).join('')}</span></div></article>`}).join('');container.querySelectorAll('[data-open]').forEach(el=>el.onclick=e=>{if(e.target.closest('[data-menu]'))return;openDetail(el.dataset.open)});container.querySelectorAll('[data-menu]').forEach(b=>b.onclick=e=>{e.stopPropagation();noteActions(b.dataset.menu)})}
-function showView(view){currentView=view;$('#homeView').hidden=view!=='home';$('#notesView').hidden=view!=='notes';$('#studioView').hidden=view!=='studio';$('#crumb').textContent=view==='home'?'Home':view==='notes'?'Notes':'Recording studio';$$('.mobile-nav [data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===view));window.scrollTo(0,0)}
-function createNote(initial={}){editingId=initial.id||null;const n=initial.id?notes.find(x=>x.id===initial.id):null;const title=n?.title||initial.title||'',transcript=n?.transcript||initial.transcript||'',ai=n?.summary||'';$('#modalRoot').innerHTML=`<div class="modal-backdrop" id="modalBackdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalHeading"><div class="modal-head"><h2 id="modalHeading">${n?'Edit note':'A fresh page'}</h2><button class="close-modal" id="closeModal" aria-label="Close">×</button></div><div class="modal-tools"><button class="tool-chip" data-ai="summary">✦ Summarise</button><button class="tool-chip" data-ai="keypoints">Key points</button><button class="tool-chip" data-ai="actions">Action items</button><button class="tool-chip" data-ai="clean">Clean transcript</button><button class="tool-chip" data-ai="meeting">Meeting notes</button><button class="tool-chip" data-ai="study">Study notes</button></div><input id="noteTitle" class="note-title-input" maxlength="120" placeholder="Give this note a title..." value="${escapeHTML(title)}"><textarea id="noteBody" class="note-editor" placeholder="Start writing, or record your voice and your words will appear here...">${escapeHTML(transcript)}</textarea><div class="ai-result" id="aiResult">${ai?`<strong>Summary:</strong> ${escapeHTML(ai)}`:''}</div><div class="modal-footer"><span class="muted">Saved locally in this browser.</span><div class="modal-footer-actions"><button class="secondary-button" id="exportNote">Export</button><button class="primary-button" id="saveNote">Save note</button></div></div></section></div>`;$('#closeModal').onclick=closeModal;$('#modalBackdrop').onclick=e=>{if(e.target.id==='modalBackdrop')closeModal()};$('#saveNote').onclick=()=>saveEditor(n);$('#exportNote').onclick=()=>exportText($('#noteTitle').value||'Note',$('#noteBody').value);$$('[data-ai]').forEach(b=>b.onclick=()=>runAI(b.dataset.ai));setTimeout(()=>$('#noteTitle').focus(),50)}
-function closeModal(){$('#modalRoot').innerHTML='';editingId=null}
-async function saveEditor(existing){const title=$('#noteTitle').value.trim()||'Untitled note',transcript=$('#noteBody').value.trim(),summary=$('#aiResult').dataset.summary||existing?.summary||'',note={...(existing||{}),id:existing?.id||id(),title,transcript,summary,type:existing?.type||'written',tags:existing?.tags||[],createdAt:existing?.createdAt||Date.now(),updatedAt:Date.now(),duration:existing?.duration||0,favorite:existing?.favorite||false,folder:existing?.folder||'',audio:existing?.audio||null};await save(note);closeModal();await loadNotes();notify('Note saved on this device.')}
-function runAI(kind){const body=$('#noteBody').value.trim();if(!body){notify('Add some text first, then try an AI tool.');return}let result='';const sentences=body.match(/[^.!?]+[.!?]*/g)||[body];if(kind==='summary')result=sentences.slice(0,Math.max(1,Math.ceil(sentences.length/4))).join(' ').trim();if(kind==='keypoints')result=sentences.filter(s=>s.trim().length>20).slice(0,5).map(s=>'• '+s.trim()).join('\n')||'• '+body;if(kind==='actions'){const found=sentences.filter(s=>/\b(need to|should|must|todo|action|will|remember to|follow up|send|call|create|finish)\b/i.test(s));result=found.length?found.map(s=>'□ '+s.trim()).join('\n'):'No clear action items found in this text.'}if(kind==='clean')result=body.replace(/\b(um+|uh+|you know|like)\b[,.]?\s*/gi,'').replace(/\s+/g,' ').replace(/\bi\b/g,'I').trim();if(kind==='meeting')result=`DISCUSSION\n${sentences.slice(0,Math.max(1,Math.ceil(sentences.length/2))).map(s=>'• '+s.trim()).join('\n')}\n\nPOTENTIAL ACTIONS\n${sentences.filter(s=>/\b(need|should|will|action|follow up|send|call)\b/i.test(s)).map(s=>'□ '+s.trim()).join('\n')||'Review the discussion and add any follow-ups.'}`;if(kind==='study')result=`KEY IDEAS\n${sentences.slice(0,5).map(s=>'• '+s.trim()).join('\n')}\n\nREVIEW\nTurn each key idea into a question to test your understanding.`;$('#aiResult').textContent=`${kind==='summary'?'Suggested summary':kind==='actions'?'Suggested action items':'Suggested '+kind}:\n${result}\n\nGenerated with simple on-device text helpers; verify before relying on it.`;$('#aiResult').dataset.summary=kind==='summary'?result:'';$('#aiResult').style.cssText='white-space:pre-wrap;background:#f5f3ff;color:#6257a7;font-size:11px;line-height:1.6;padding:12px;border-radius:9px;margin:0 0 10px';if(kind==='clean')$('#noteBody').value=result}
-function openDetail(noteId){const n=notes.find(x=>x.id===noteId);if(!n)return;$('#modalRoot').innerHTML=`<div class="modal-backdrop" id="detailBackdrop"><section class="modal" role="dialog" aria-modal="true"><div class="modal-head"><h2>${escapeHTML(n.title)}</h2><button class="close-modal" id="detailClose">×</button></div><div class="note-detail-meta">${n.type==='recording'?'Recording':'Written note'} · ${fmtDate(n.createdAt)}${n.duration?` · ${fmtDuration(n.duration)}`:''}</div>${n.audio?'<audio class="audio-player" controls></audio>':''}<div class="note-detail-content">${escapeHTML(n.transcript||n.summary||'No transcript yet.')}</div>${n.summary?`<div style="background:#f5f3ff;padding:12px;border-radius:9px;font-size:11px;color:#6257a7"><b>Summary</b><br>${escapeHTML(n.summary)}</div>`:''}<div class="modal-footer"><button class="secondary-button" id="detailFavorite">${n.favorite?'★ Favourited':'☆ Favourite'}</button><div class="modal-footer-actions"><button class="secondary-button" id="detailExport">Export</button><button class="secondary-button" id="detailEdit">Edit</button><button class="primary-button" id="detailClose2">Done</button></div></div></section></div>`;$('#detailClose').onclick=$('#detailClose2').onclick=closeModal;$('#detailBackdrop').onclick=e=>{if(e.target.id==='detailBackdrop')closeModal()};$('#detailEdit').onclick=()=>{closeModal();createNote(n)};$('#detailExport').onclick=()=>exportText(n.title,n.transcript);$('#detailFavorite').onclick=async()=>{n.favorite=!n.favorite;await save(n);closeModal();await loadNotes()};const audio=$('.audio-player');if(audio&&n.audio)audio.src=URL.createObjectURL(n.audio)}
-function noteActions(noteId){const n=notes.find(x=>x.id===noteId);if(!n)return;const choice=prompt('Type: favorite, folder, duplicate, delete, export');if(!choice)return;if(choice==='favorite'){n.favorite=!n.favorite;save(n).then(loadNotes)}else if(choice==='folder'){const f=prompt('Folder name:',n.folder||'');if(f!==null){n.folder=f.trim();save(n).then(loadNotes)}}else if(choice==='duplicate'){save({...n,id:id(),title:n.title+' (copy)',createdAt:Date.now(),updatedAt:Date.now()}).then(loadNotes)}else if(choice==='delete'){if(confirm(`Delete “${n.title}”?`))remove(n.id).then(loadNotes)}else if(choice==='export')exportText(n.title,n.transcript)}
-function exportText(title,text){const blob=new Blob([`# ${title}\n\n${text}`],{type:'text/markdown'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(title||'note').replace(/[^a-z0-9-_ ]/gi,'').trim().replace(/\s+/g,'-')+'.md';a.click();URL.revokeObjectURL(a.href)}
-function initWave(){const w=$('#waveform');w.innerHTML=Array.from({length:53},(_,i)=>`<i class="wave-bar" style="--h:${7+Math.abs(Math.sin(i*.72)*39+Math.cos(i*.19)*14)}px"></i>`).join('')}
-function startStudio(){showView('studio');$('#liveTranscript').innerHTML='<span class="placeholder-transcript">Your words will appear here as you speak...</span>';liveText='';$('#timer').textContent='00:00';$('#recordStatus').textContent='Ready when you are';$('#studioHint').textContent='Click the microphone when you’re ready to begin.';$('#liveIndicator').classList.remove('recording');$('#recordToggle').className='record-main';$('#recordToggle').setAttribute('aria-label','Start recording');$('#pauseRecording').disabled=true;initWave()}
-async function beginRecording(){if(recording)return;recorderCancelled=false;recChunks=[];liveText='';elapsedBeforePause=0;try{stream=await navigator.mediaDevices.getUserMedia({audio:true});mediaRecorder=new MediaRecorder(stream);mediaRecorder.ondataavailable=e=>{if(e.data.size)recChunks.push(e.data)};mediaRecorder.onstop=()=>finishRecording();mediaRecorder.start(500);recording=true;paused=false;startedAt=Date.now();$('#recordStatus').textContent='Recording in progress';$('#studioHint').textContent='Speak naturally. Your audio is being captured on this device.';$('#liveIndicator').classList.add('recording');$('#recordToggle').classList.add('recording');$('#recordToggle').setAttribute('aria-label','Stop recording');$('#pauseRecording').disabled=false;$('#waveform').classList.add('active');timerId=setInterval(updateTimer,250);startSpeechRecognition()}catch(e){notify(e.name==='NotAllowedError'?'Microphone permission was denied. Allow access in your browser settings.':'Could not access a microphone. Check that one is connected.');$('#recordStatus').textContent='Microphone unavailable'}}
-function startSpeechRecognition(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){$('#studioHint').textContent='Audio is recording. Live transcription is not supported in this browser; you can add text after recording.';return}try{recognition=new SR();recognition.continuous=true;recognition.interimResults=true;recognition.lang=navigator.language||'en-US';recognition.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;if(e.results[i].isFinal)liveText+=(liveText?' ':'')+t;else interim+=t}renderLive(liveText+(interim?' '+interim:''))};recognition.onerror=e=>{if(e.error!=='no-speech'&&e.error!=='aborted')$('#studioHint').textContent='Audio is still recording, but live transcription paused.'};recognition.onend=()=>{if(recording&&!paused){try{recognition.start()}catch(_){}}};recognition.start()}catch(_){$('#studioHint').textContent='Audio is recording; live transcription is unavailable.'}}
-function renderLive(text){$('#liveTranscript').textContent=text||'';$('#liveTranscript').scrollTop=$('#liveTranscript').scrollHeight}
-function updateTimer(){const seconds=elapsedBeforePause+Math.floor((Date.now()-startedAt)/1000);$('#timer').textContent=fmtDuration(seconds);$$('.wave-bar').forEach((b,i)=>{if(!paused)b.style.height=(7+Math.random()*42)+'px'})}
-function pauseResume(){if(!recording)return;if(!paused){paused=true;elapsedBeforePause+=Math.floor((Date.now()-startedAt)/1000);if(mediaRecorder?.state==='recording')mediaRecorder.pause();try{recognition?.stop()}catch(_){};$('#recordStatus').textContent='Recording paused';$('#recordToggle').classList.add('paused');$('#pauseRecording').textContent='▶ Resume';$('#waveform').classList.remove('active')}else{paused=false;startedAt=Date.now();if(mediaRecorder?.state==='paused')mediaRecorder.resume();try{recognition?.start()}catch(_){};$('#recordStatus').textContent='Recording in progress';$('#recordToggle').classList.remove('paused');$('#pauseRecording').textContent='Ⅱ Pause';$('#waveform').classList.add('active')}}
-function stopRecording(cancel=false){if(!recording)return;recorderCancelled=cancel;recording=false;clearInterval(timerId);try{recognition?.stop()}catch(_){};if(mediaRecorder&&mediaRecorder.state!=='inactive')mediaRecorder.stop();stream?.getTracks().forEach(t=>t.stop());$('#pauseRecording').disabled=true;$('#waveform').classList.remove('active')}
-async function finishRecording(){if(recorderCancelled){recChunks=[];showView('home');notify('Recording discarded.');return}const duration=elapsedBeforePause+Math.floor((Date.now()-startedAt)/1000),blob=new Blob(recChunks,{type:mediaRecorder?.mimeType||'audio/webm'}),title=new Date().toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});const note={id:id(),title:`Recording · ${title}`,transcript:liveText.trim(),summary:'',type:'recording',tags:[],createdAt:Date.now(),updatedAt:Date.now(),duration,favorite:false,folder:'',audio:blob};await save(note);await loadNotes();$('#recordStatus').textContent='Recording saved';$('#studioHint').textContent='Your recording is saved on this device. Add a title or process the transcript.';$('#recordToggle').classList.remove('recording');$('#recordToggle').setAttribute('aria-label','Start recording');$('#liveIndicator').classList.remove('recording');if(!liveText.trim())notify('Recording saved. Live transcription was unavailable; edit the note to add text.');else notify('Recording and transcript saved.');setTimeout(()=>createNote(note),650)}
-function uploadFile(file){if(!file)return;const blob=file;const note={id:id(),title:file.name.replace(/\.[^.]+$/,'')||'Uploaded audio',transcript:'',summary:'',type:'recording',tags:['uploaded'],createdAt:Date.now(),updatedAt:Date.now(),duration:0,favorite:false,folder:'',audio:blob};save(note).then(()=>{loadNotes();notify('Audio file saved. Playback is available in the note; transcription depends on browser speech support.')})}
-function changeFilter(filter){folderFilter='';currentFilter=filter||'all';$$('[data-library-filter]').forEach(b=>b.classList.toggle('selected',b.dataset.libraryFilter===currentFilter));showView('notes');render()}
-function setup(){greeting();initWave();$('#startRecording').onclick=$('#quickRecord').onclick=$('#emptyRecord').onclick=()=>startStudio();$('#createNote').onclick=$('#emptyCreate').onclick=$('#libraryCreate').onclick=$('#libraryEmptyCreate').onclick=()=>createNote();$('#uploadAudio').onclick=()=>$('#audioFile').click();$('#audioFile').onchange=e=>uploadFile(e.target.files[0]);$('#recordToggle').onclick=()=>recording?stopRecording(false):beginRecording();$('#pauseRecording').onclick=pauseResume;$('#cancelRecording').onclick=()=>{if(recording){if(confirm('Discard this recording?'))stopRecording(true)}else showView('home')};$('#studioBack').onclick=()=>{if(recording){notify('Stop or cancel your recording before leaving the studio.');return}showView('home')};$('#searchInput').oninput=e=>{searchTerm=e.target.value.trim();render();if(searchTerm)showView('notes')};$('#sortNotes').onchange=render;$$('[data-view]').forEach(b=>b.onclick=()=>{folderFilter='';currentFilter='all';showView(b.dataset.view);render()});$$('[data-filter]').forEach(b=>b.onclick=()=>changeFilter(b.dataset.filter));$$('[data-library-filter]').forEach(b=>b.onclick=()=>changeFilter(b.dataset.libraryFilter));$('#mobileRecord').onclick=()=>startStudio();$('#addFolder').onclick=()=>{const f=prompt('Name your folder:');if(f?.trim())notify('Folder created when you move a note into it.')};$('#themeToggle').onclick=()=>{document.body.classList.toggle('dark');localStorage.setItem('sonora-dark',document.body.classList.contains('dark'))};if(localStorage.getItem('sonora-dark')==='true')document.body.classList.add('dark');$('#helpBtn').onclick=()=>alert('Sonora saves your notes and recordings in this browser using local storage. Browser speech recognition availability and privacy practices vary by browser. AI-style text tools use lightweight local text helpers, not a connected AI service.');document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('#searchInput').focus()}if(e.key.toLowerCase()==='r'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)&&currentView!=='studio')startStudio();if(e.key==='Escape')closeModal()});openDB().then(x=>{db=x;loadNotes()}).catch(()=>notify('Local note storage is unavailable in this browser.'))}
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const DB_NAME = 'sonora-notes';
+const STORE = 'notes';
+let db = null;
+let notes = [];
+let currentView = 'home';
+let filter = 'all';
+let query = '';
+let recording = null;
+let mediaStream = null;
+let audioChunks = [];
+let startedAt = 0;
+let timer = null;
+let recognition = null;
+let transcript = '';
+let editingId = null;
+
+const makeId = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+function notify(message) {
+  const toast = $('#toast');
+  if (!toast) { console.info(message); return; }
+  toast.textContent = message;
+  toast.classList.add('show');
+  clearTimeout(notify.timeout);
+  notify.timeout = setTimeout(() => toast.classList.remove('show'), 3000);
+}
+function openDB() {
+  return new Promise((resolve, reject) => {
+    if (!('indexedDB' in window)) return reject(new Error('IndexedDB is unavailable'));
+    const request = indexedDB.open(DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE, { keyPath: 'id' });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Could not open notes database'));
+  });
+}
+function storeRequest(mode, operation) {
+  return new Promise((resolve, reject) => {
+    if (!db) return reject(new Error('Notes database is not ready'));
+    const transaction = db.transaction(STORE, mode);
+    const request = operation(transaction.objectStore(STORE));
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+async function loadNotes() {
+  try { notes = (await storeRequest('readonly', store => store.getAll())).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)); }
+  catch (error) { console.error('Loading notes failed:', error); notes = []; }
+  render();
+}
+async function saveNote(note) {
+  note.updatedAt = Date.now();
+  if (!note.createdAt) note.createdAt = note.updatedAt;
+  await storeRequest('readwrite', store => store.put(note));
+  await loadNotes();
+}
+function showView(view) {
+  if (!['home', 'notes', 'studio'].includes(view)) view = 'home';
+  currentView = view;
+  const ids = { home: '#homeView', notes: '#notesView', studio: '#studioView' };
+  for (const [name, selector] of Object.entries(ids)) { const el = $(selector); if (el) el.hidden = name !== view; }
+  const crumb = $('#crumb'); if (crumb) crumb.textContent = view === 'home' ? 'Home' : view === 'notes' ? 'Notes' : 'Recording studio';
+  $$('[data-view]').forEach(button => button.classList.toggle('active', button.dataset.view === view));
+  window.scrollTo?.(0, 0);
+}
+function noteMatches(note) {
+  const text = [note.title, note.transcript, note.summary, note.folder, ...(note.tags || [])].join(' ').toLowerCase();
+  if (query && !text.includes(query.toLowerCase())) return false;
+  if (filter === 'favorites' && !note.favorite) return false;
+  if (filter === 'recordings' && note.type !== 'recording') return false;
+  if (filter === 'written' && note.type === 'recording') return false;
+  return true;
+}
+function render() {
+  const filtered = notes.filter(noteMatches);
+  const noteCount = $('#noteCount'); if (noteCount) noteCount.textContent = String(notes.length);
+  const total = $('#totalNotes'); if (total) total.textContent = String(notes.length);
+  const recordings = notes.filter(note => note.type === 'recording');
+  const totalRecordings = $('#totalRecordings'); if (totalRecordings) totalRecordings.textContent = String(recordings.length);
+  const recordingMinutes = $('#recordingMinutes'); if (recordingMinutes) recordingMinutes.textContent = `${Math.floor(recordings.reduce((sum, note) => sum + (note.duration || 0), 0) / 60)} min`;
+  const recent = $('#recentNotes'); if (recent) { recent.innerHTML = notes.filter(note => !query).slice(0, 3).map(noteCard).join(''); }
+  const library = $('#libraryNotes'); if (library) library.innerHTML = filtered.map(noteCard).join('');
+  const emptyHome = $('#emptyHome'); if (emptyHome) emptyHome.hidden = notes.length !== 0;
+  const emptyLibrary = $('#emptyLibrary'); if (emptyLibrary) emptyLibrary.hidden = filtered.length !== 0;
+  const folderList = $('#folderList');
+  if (folderList) {
+    const folders = [...new Set(notes.map(note => note.folder).filter(Boolean))];
+    folderList.innerHTML = folders.length ? folders.map(folder => `<button class="folder-link" data-folder="${escapeHTML(folder)}">▰ ${escapeHTML(folder)}</button>`).join('') : '<small>Your folders appear here</small>';
+  }
+  const greeting = $('#greeting');
+  if (greeting && !greeting.dataset.ready) { const hour = new Date().getHours(); greeting.innerHTML = `Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}<span class="wave">✳</span>`; greeting.dataset.ready = '1'; }
+  $$('.note-card [data-open], .note-card[data-open]').forEach(card => { card.onclick = event => { if (!event.target.closest('[data-menu]')) editNote(card.dataset.open || card.dataset.id); }; });
+  $$('[data-menu]').forEach(button => button.onclick = event => { event.stopPropagation(); noteMenu(button.dataset.menu); });
+}
+function noteCard(note) {
+  const text = note.summary || note.transcript || 'No note content yet. Click to add your thoughts.';
+  return `<article class="note-card" data-open="${escapeHTML(note.id)}"><div class="note-card-top"><span class="note-type">${note.type === 'recording' ? '◉ Recording' : '▤ Written note'}</span><button class="note-menu" data-menu="${escapeHTML(note.id)}" aria-label="Note actions">•••</button></div><h3>${escapeHTML(note.title || 'Untitled note')}${note.favorite ? ' ★' : ''}</h3><p>${escapeHTML(text.slice(0, 180))}</p><div class="note-meta"><span>${note.updatedAt ? new Date(note.updatedAt).toLocaleDateString() : ''}</span></div></article>`;
+}
+function openEditor(note = {}) {
+  editingId = note.id || null;
+  const root = $('#modalRoot'); if (!root) return;
+  root.innerHTML = `<div class="modal-backdrop" id="editorBackdrop"><section class="modal" role="dialog" aria-modal="true"><div class="modal-head"><h2>${editingId ? 'Edit note' : 'A fresh page'}</h2><button class="close-modal" id="closeEditor" aria-label="Close">×</button></div><input id="noteTitle" class="note-title-input" maxlength="120" placeholder="Give this note a title…" value="${escapeHTML(note.title || '')}"><textarea id="noteBody" class="note-editor" placeholder="Start writing…">${escapeHTML(note.transcript || '')}</textarea><div id="aiResult" class="ai-result">${note.summary ? escapeHTML(note.summary) : ''}</div><div class="modal-footer"><button class="secondary-button" id="exportNote">Export</button><button class="primary-button" id="saveNote">Save note</button></div></section></div>`;
+  $('#closeEditor').onclick = closeEditor;
+  $('#editorBackdrop').onclick = event => { if (event.target.id === 'editorBackdrop') closeEditor(); };
+  $('#saveNote').onclick = async () => {
+    const title = $('#noteTitle').value.trim() || 'Untitled note';
+    const body = $('#noteBody').value.trim();
+    const previous = notes.find(item => item.id === editingId) || {};
+    try { await saveNote({ ...previous, id: editingId || makeId(), title, transcript: body, summary: previous.summary || '', type: previous.type || 'written', tags: previous.tags || [], favorite: previous.favorite || false, folder: previous.folder || '', duration: previous.duration || 0, audio: previous.audio || null }); closeEditor(); notify('Note saved on this device.'); }
+    catch (error) { console.error(error); notify('Could not save your note.'); }
+  };
+  $('#exportNote').onclick = () => exportText($('#noteTitle').value, $('#noteBody').value);
+  $('#noteBody').focus();
+}
+function closeEditor() { const root = $('#modalRoot'); if (root) root.innerHTML = ''; editingId = null; }
+function editNote(id) { const note = notes.find(item => item.id === id); if (note) openEditor(note); }
+function noteMenu(id) {
+  const note = notes.find(item => item.id === id); if (!note) return;
+  const action = prompt('Type: favorite, folder, duplicate, delete, export'); if (!action) return;
+  if (action === 'favorite') { note.favorite = !note.favorite; saveNote(note).catch(() => notify('Could not update note.')); }
+  else if (action === 'folder') { note.folder = prompt('Folder name:', note.folder || '')?.trim() || ''; saveNote(note).catch(() => notify('Could not update note.')); }
+  else if (action === 'duplicate') saveNote({ ...note, id: makeId(), title: `${note.title} (copy)`, createdAt: Date.now() }).catch(() => notify('Could not duplicate note.'));
+  else if (action === 'delete' && confirm(`Delete “${note.title}”?`)) storeRequest('readwrite', store => store.delete(id)).then(loadNotes).catch(() => notify('Could not delete note.'));
+  else if (action === 'export') exportText(note.title, note.transcript || note.summary || '');
+}
+function exportText(title, text) {
+  const anchor = document.createElement('a');
+  anchor.href = URL.createObjectURL(new Blob([`# ${title || 'Note'}\n\n${text || ''}`], { type: 'text/markdown' }));
+  anchor.download = `${(title || 'note').replace(/[^a-z0-9-_ ]/gi, '').trim() || 'note'}.md`;
+  anchor.click(); URL.revokeObjectURL(anchor.href);
+}
+function startStudio() {
+  showView('studio'); transcript = '';
+  const live = $('#liveTranscript'); if (live) live.textContent = 'Your words will appear here as you speak…';
+  const timerEl = $('#timer'); if (timerEl) timerEl.textContent = '0:00';
+  const status = $('#recordStatus'); if (status) status.textContent = 'Ready when you are';
+}
+async function beginRecording() {
+  try {
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error('Recording requires a supported browser and HTTPS or localhost.');
+    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true }); audioChunks = [];
+    recording = new MediaRecorder(mediaStream);
+    recording.ondataavailable = event => { if (event.data.size) audioChunks.push(event.data); };
+    recording.onstop = saveRecording;
+    recording.start(); startedAt = Date.now();
+    const status = $('#recordStatus'); if (status) status.textContent = 'Recording in progress';
+    timer = setInterval(() => { const el = $('#timer'); if (el) { const secs = Math.floor((Date.now() - startedAt) / 1000); el.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`; } }, 500);
+    const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (Speech) { recognition = new Speech(); recognition.continuous = true; recognition.interimResults = true; recognition.onresult = event => { let interim = ''; for (let i = event.resultIndex; i < event.results.length; i++) { const part = event.results[i][0].transcript; if (event.results[i].isFinal) transcript += `${part} `; else interim += part; } const live = $('#liveTranscript'); if (live) live.textContent = transcript + interim; }; try { recognition.start(); } catch (_) {} }
+    notify('Recording started.');
+  } catch (error) { notify(error.message || 'Could not access the microphone. Check browser permission.'); }
+}
+function stopRecording(discard = false) {
+  if (!recording) { if (discard) showView('home'); return; }
+  recording.discard = discard; clearInterval(timer);
+  try { recognition?.stop(); } catch (_) {}
+  try { recording.stop(); } catch (_) {}
+  mediaStream?.getTracks().forEach(track => track.stop());
+}
+async function saveRecording() {
+  const rec = recording; recording = null;
+  if (!rec || rec.discard) { showView('home'); notify('Recording discarded.'); return; }
+  const duration = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+  const blob = new Blob(audioChunks, { type: rec.mimeType || 'audio/webm' });
+  const note = { id: makeId(), title: `Recording · ${new Date().toLocaleString()}`, transcript: transcript.trim(), summary: '', type: 'recording', tags: [], createdAt: Date.now(), updatedAt: Date.now(), duration, favorite: false, folder: '', audio: blob };
+  try { await saveNote(note); showView('home'); notify('Recording saved on this device.'); }
+  catch (error) { console.error(error); notify('Could not save recording.'); }
+}
+function uploadAudio(file) {
+  if (!file) return;
+  const note = { id: makeId(), title: file.name.replace(/\.[^.]+$/, '') || 'Uploaded audio', transcript: '', summary: '', type: 'recording', tags: ['uploaded'], createdAt: Date.now(), updatedAt: Date.now(), duration: 0, favorite: false, folder: '', audio: file };
+  saveNote(note).then(() => notify('Audio saved.')).catch(() => notify('Could not save the audio file.'));
+}
+function bind(selector, event, handler) { $$(selector).forEach(element => element.addEventListener(event, handler)); }
+function setup() {
+  bind('[data-view]', 'click', event => { const view = event.currentTarget.dataset.view; if (view) showView(view); });
+  bind('[data-filter]', 'click', event => { filter = event.currentTarget.dataset.filter || 'all'; showView('notes'); render(); });
+  bind('[data-library-filter]', 'click', event => { filter = event.currentTarget.dataset.libraryFilter || 'all'; render(); });
+  bind('[data-view="notes"], [data-library-filter]', 'click', () => { if (currentView !== 'studio') showView('notes'); });
+  bind('#startRecording, #quickRecord, #emptyRecord, #mobileRecord', 'click', startStudio);
+  bind('#createNote, #emptyCreate, #libraryCreate, #libraryEmptyCreate, #emptyLibraryCreate', 'click', () => openEditor());
+  bind('#quickUpload, #uploadAudio', 'click', () => $('#audioFile')?.click());
+  bind('#audioFile', 'change', event => { uploadAudio(event.target.files?.[0]); event.target.value = ''; });
+  bind('#recordToggle, #recordButton', 'click', () => recording ? stopRecording(false) : beginRecording());
+  bind('#pauseRecording', 'click', () => { if (!recording) return; if (recording.state === 'recording') { recording.pause(); try { recognition?.stop(); } catch (_) {} event?.preventDefault?.(); } else if (recording.state === 'paused') { recording.resume(); try { recognition?.start(); } catch (_) {} } });
+  bind('#stopRecording', 'click', () => stopRecording(false));
+  bind('#cancelRecording', 'click', () => { if (recording && !confirm('Discard this recording?')) return; stopRecording(true); });
+  bind('#studioBack', 'click', () => { if (recording) { notify('Finish or discard your recording before leaving.'); return; } showView('home'); });
+  bind('#searchInput', 'input', event => { query = event.target.value.trim(); render(); if (query) showView('notes'); });
+  bind('#searchButton', 'click', () => { const input = $('#searchInput'); if (input) { input.hidden = false; input.focus(); } else { const term = prompt('Search your notes:'); if (term !== null) { query = term.trim(); showView('notes'); render(); } } });
+  bind('#sortNotes, #sortSelect', 'change', event => { const mode = event.target.value; notes.sort((a, b) => mode === 'title' ? (a.title || '').localeCompare(b.title || '') : (b.updatedAt || 0) - (a.updatedAt || 0)); render(); });
+  bind('#addFolder', 'click', () => { const name = prompt('Name your folder:'); if (name?.trim()) notify(`Folder “${name.trim()}” is ready. Move a note into it from the note actions menu.`); });
+  bind('#themeToggle, #themeButton', 'click', () => { document.body.classList.toggle('dark'); try { localStorage.setItem('sonora-dark', document.body.classList.contains('dark') ? 'true' : 'false'); } catch (_) {} });
+  bind('#helpBtn, #helpButton, #profileButton, #settingsButton', 'click', () => notify('Your notes are saved locally in this browser.'));
+  bind('#sortSelect', 'change', render);
+  bind(document, 'keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); $('#searchInput')?.focus(); } if (event.key === 'Escape') closeEditor(); });
+  try { if (localStorage.getItem('sonora-dark') === 'true') document.body.classList.add('dark'); } catch (_) {}
+  openDB().then(database => { db = database; return loadNotes(); }).catch(error => { console.error('Sonora startup:', error); notify('Local note storage is unavailable in this browser. Use HTTPS or localhost.'); render(); });
+}
 setup();
