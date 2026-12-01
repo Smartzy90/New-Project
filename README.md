@@ -8,8 +8,9 @@ A responsive, browser-based speech-to-text notes app. Open `index.html` in a mod
 - Live transcription where the browser supports the Web Speech API.
 - Audio blobs and note data persist in browser IndexedDB, including uploaded audio.
 - Search across note titles, transcripts, summaries, tags, and action text; filter, sort, favourite, organise, edit, duplicate, and delete notes.
-- Download a Markdown export, audio playback, responsive layouts, and light/dark appearance.
-- Lightweight local text helpers for summaries, key points, action items, transcript cleanup, meeting notes, and study notes.
+- Download notes as Markdown and play saved recordings from the note editor.
+- Responsive layouts, keyboard-accessible navigation and editing, light/dark appearance, an animated recording waveform, and transitions that respect reduced-motion preferences.
+- Study Mode creates adaptive practice from a topic or selected note text; learning progress stays in this browser.
 
 ## Browser and privacy notes
 

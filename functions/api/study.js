@@ -63,6 +63,7 @@ async function handleAnalyze(env, input) { const c = context(input); const histo
 export async function onRequestPost({ request, env }) {
   if (!env.OPENAI_API_KEY) return json({ error: 'The study AI backend is not configured. Set OPENAI_API_KEY as a server-side secret in your deployment settings.' }, 503);
   let input; try { input = await request.json(); } catch { return json({ error: 'Request body must be valid JSON.' }, 400); }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return json({ error: 'Request body must be a JSON object.' }, 400);
   try { switch (input.action) { case 'plan': return json(await handlePlan(env, input)); case 'grade': return json(await handleGrade(env, input)); case 'next': return json(await handleNext(env, input)); case 'hint': return json(await handleHint(env, input)); case 'analyze': return json(await handleAnalyze(env, input)); default: return json({ error: 'Unknown study action.' }, 400); } }
   catch (error) { return json({ error: error.message || 'The study AI request failed.' }, error.status || 502); }
 }
