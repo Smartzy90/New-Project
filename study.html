@@ -10,12 +10,14 @@
 button,input,textarea,select{transition:background-color .18s ease,border-color .18s ease,box-shadow .18s ease,transform .18s ease}
 button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #a69bff;outline-offset:3px}
 .btn:not(:disabled):hover,.option:hover{transform:translateY(-1px)}
-.quiz>.card{animation:study-enter .25s ease both}
 .working::after{content:"";display:inline-block;width:12px;height:12px;margin-left:8px;vertical-align:-2px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:study-spin .8s linear infinite}
 .source input:focus-visible{outline:3px solid #a69bff;outline-offset:3px}
-@keyframes study-enter{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 @keyframes study-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+.quiz>.card{animation:study-enter .42s cubic-bezier(.2,.7,.25,1) both}
+.answer-box,.recommend,.map-item{animation:study-enter .32s ease both}
+.btn:not(:disabled):hover,.option:hover{transform:translateY(-2px)}
+@keyframes study-enter{from{opacity:0;transform:translateY(12px) scale(.99)}to{opacity:1;transform:none}}
 </style>
 </head>
 <body><main class="shell">

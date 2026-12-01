@@ -323,7 +323,18 @@ function startStudio() {
   const timerEl = $('#timer');
   if (timerEl) timerEl.textContent = '0:00';
   const status = $('#recordStatus');
-  if (status) status.textContent = 'Ready when you are';
+  if (status) {
+    status.textContent = 'Ready when you are';
+    status.classList.remove('recording', 'paused');
+  }
+  const waveform = $('#waveform');
+  if (waveform) {
+    waveform.innerHTML = Array.from({ length: 32 }, (_, index) => {
+      const height = 8 + Math.round((Math.sin(index * 0.8) + 1) * 15);
+      return `<span class="wave-bar" style="--h:${height}px;--delay:${(index % 8) * 70}ms"></span>`;
+    }).join('');
+    waveform.classList.remove('active', 'paused');
+  }
   setRecordingControls(false);
 }
 
@@ -356,7 +367,13 @@ async function beginRecording() {
       stopRecording(true);
     };
     recording.start();
-    if (status) status.textContent = 'Recording in progress';
+    if (status) {
+      status.textContent = 'Recording in progress';
+      status.classList.add('recording');
+      status.classList.remove('paused');
+    }
+    $('#waveform')?.classList.add('active');
+    $('#waveform')?.classList.remove('paused');
     setRecordingControls(true);
     timer = setInterval(updateTimer, 500);
     const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -392,6 +409,8 @@ async function beginRecording() {
     mediaStream = null;
     recording = null;
     if (status) status.textContent = 'Microphone unavailable';
+    status?.classList.remove('recording', 'paused');
+    $('#waveform')?.classList.remove('active', 'paused');
     notify(error.message || 'Could not access the microphone. Check browser permission.');
   } finally {
     isStartingRecording = false;
@@ -413,6 +432,8 @@ function stopRecording(discard = false) {
   try { recognition?.stop(); } catch (error) { console.info('Speech recognition stop:', error); }
   isSavingRecording = true;
   if ($('#recordStatus')) $('#recordStatus').textContent = recording.discard ? 'Discarding recording…' : 'Saving recording…';
+  $('#recordStatus')?.classList.remove('recording', 'paused');
+  $('#waveform')?.classList.remove('active', 'paused');
   setRecordingControls(false);
   try {
     if (recording.state !== 'inactive') recording.stop();
@@ -435,6 +456,8 @@ async function saveRecording() {
   audioChunks = [];
   try { recognition?.stop(); } catch (error) { console.info('Speech recognition cleanup:', error); }
   recognition = null;
+  $('#waveform')?.classList.remove('active', 'paused');
+  $('#recordStatus')?.classList.remove('recording', 'paused');
   mediaStream?.getTracks().forEach(track => track.stop());
   mediaStream = null;
   if (!rec || rec.discard) {
@@ -530,6 +553,9 @@ function setup() {
       timer = null;
       try { recognition?.stop(); } catch (error) { console.info('Speech recognition pause:', error); }
       if ($('#recordStatus')) $('#recordStatus').textContent = 'Recording paused';
+      $('#recordStatus')?.classList.remove('recording');
+      $('#recordStatus')?.classList.add('paused');
+      $('#waveform')?.classList.add('paused');
       setRecordingControls(true, true);
       updateTimer();
     } else if (recording.state === 'paused') {
@@ -538,6 +564,9 @@ function setup() {
       timer = setInterval(updateTimer, 500);
       try { recognition?.start(); } catch (error) { console.info('Speech recognition resume:', error); }
       if ($('#recordStatus')) $('#recordStatus').textContent = 'Recording in progress';
+      $('#recordStatus')?.classList.add('recording');
+      $('#recordStatus')?.classList.remove('paused');
+      $('#waveform')?.classList.remove('paused');
       setRecordingControls(true);
     }
   });
